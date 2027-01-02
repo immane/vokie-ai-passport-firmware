@@ -93,7 +93,7 @@ decoded by `tools/device_diagnostics.py`; append new IDs instead of renumbering.
 
 State flags are bit 0 recording, 1 stop requested, 2 host ready, 3 control
 subscribed, 4 audio subscribed, 5 awaiting host result, 6 sending the terminal event. Button/edge/action enum values follow
-`bsp_button.h` and `button_gesture.h`. Named stop reasons are decoded separately;
+`bsp_button.h`, `button_gesture.h`, and `ok_button.h`. Named stop reasons are decoded separately (including `ok_double` for the double-click cancel action);
 they do not redefine button semantics. A failed capture sends a session-scoped `device_error` with bounded worker retries,
 never an ordinary `ptt_up`. If its terminal event cannot be queued, the worker
 requests disconnect of that same connection/session; a replacement link is never

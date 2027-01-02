@@ -68,16 +68,26 @@ The optional message field is diagnostic and must not contain transcripts.
 | `UP` hold while idle | Capture began on key-down; releasing after 650 ms finishes the current frame and sends `ptt_up` |
 | `DOWN` click | `send_enter` |
 | `DOWN` long press | Toggle the device-local auto-send option (no host event) |
-| `OK` click while a request is active | `session_cancel` |
-| `OK` click while idle | `delete_char` |
-| `OK` long press while a request is active | `session_cancel` |
-| `OK` long press while idle | `clear_input` |
+| `OK` click while the menu is closed | Wake the display only (no host event) |
+| `OK` double click while a request is active | `session_cancel` via the existing `ok`/`long` event |
+| `OK` double click while idle | `clear_input` via the existing `ok`/`long` event |
+| `OK` long press | Open or close the local system menu (no host event) |
 
 The host keeps a request active through capture, ASR, post-processing, return,
 and paste, until it receives a terminal `session_state`. The firmware recognizes
-an `OK` long press at 650 ms. An idle `UP` press starts capture immediately; a
-release before 650 ms keeps the click-toggled capture running, while holding
+an `OK` long press at 650 ms and a double click when the second press begins
+within 350 ms after the first release. A double click reuses the existing
+`button_event` with `button: "ok"` and `event: "long"` so the host mapping and
+BLE V1 wire format stay unchanged. An idle `UP` press starts capture immediately;
+a release before 650 ms keeps the click-toggled capture running, while holding
 past 650 ms makes the release finish the current frame and send `ptt_up`.
+
+The local system menu never sends host events. While it is open, `UP`/`DOWN`
+clicks move the highlight, an `OK` click toggles the selected option or opens the
+About page, and a long `OK` press exits the menu. Its first row toggles short
+recording start/end sound cues (enabled by default for the boot), the second row
+toggles local auto-send, and About is informational. Both settings reset on
+boot.
 
 Auto-send is disabled by default and resets to disabled on boot. A `DOWN` press
 shorter than 1000 ms remains the ordinary click that sends Enter; holding
@@ -98,7 +108,7 @@ the display shows `Auto-send failed`; use a short `DOWN` press to retry manually
 V1 `host_state` carries no session ID, so the host must filter stale results
 before forwarding them to the device.
 
-OK and DOWN short actions are emitted on debounced key release, without waiting for the driver's 180 ms double-click window. UP starts capture on debounced key-down while idle and uses the elapsed time at release to distinguish a short press from a 650 ms hold. If capture cannot start because the device is busy, UP shows `Wait for result` on key-down. With auto-send enabled, the device stays busy from an eligible `success` until the next `ready` is handled and the Enter notification is attempted. Rapid consecutive taps are separate actions. Vokie ignores delayed single and double-click callbacks. OK and DOWN use independent 650 ms and 1000 ms hold timers, respectively, including when held immediately after a short tap. Releasing after a long action does not also produce a short click. Presses that start before the host handshake or on another connection do not send host button events.
+The device classifies `OK` click, double click, and long press itself; delayed driver single/double-click callbacks for `OK` are ignored. `DOWN` short actions are emitted on debounced key release, without waiting for the driver's 180 ms double-click window. UP starts capture on debounced key-down while idle and uses the elapsed time at release to distinguish a short press from a 650 ms hold. If capture cannot start because the device is busy, UP shows `Wait for result` on key-down. With auto-send enabled, the device stays busy from an eligible `success` until the next `ready` is handled and the Enter notification is attempted. Rapid consecutive taps are separate actions for UP and DOWN, while two quick OK taps form one double click. OK and DOWN use independent 650 ms and 1000 ms hold timers, respectively, including when held immediately after a short tap. Releasing after a long action does not also produce a short click. Presses that start before the host handshake or on another connection do not send host button events.
 
 ## Audio fragment envelope
 

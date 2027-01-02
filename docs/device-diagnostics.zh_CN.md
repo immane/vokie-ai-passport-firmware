@@ -76,7 +76,7 @@ CRC32 及 `CMIT` 提交字组成。布局断言和主机测试保护边界。
 | `boot`、`build`、`queue_dropped`、`storage_slow` | 复位原因、ELF 哈希、RAM 丢弃量及异常慢的存储操作 |
 
 状态位：bit 0 录音、1 请求停止、2 主机就绪、3 控制订阅、4 音频订阅、5 等待主机结果、6 发送结束事件。
-按键/边沿/动作枚举遵循 `bsp_button.h` 与 `button_gesture.h`；停止原因单独命名解码，
+按键/边沿/动作枚举遵循 `bsp_button.h`、`button_gesture.h` 与 `ok_button.h`；停止原因单独命名解码（包含双击取消的 `ok_double`），
 不改变按键语义。失败录音通过工作任务有界重试发送带会话的 `device_error`，不再发送普通 `ptt_up`。
 如果结束事件仍无法入队，则请求断开同一连接/会话，不会断开后来替换的新连接。
 正常结束发送 `ptt_up` 后，等待主机 success/error/ready，才接受下一次 UP 开始。

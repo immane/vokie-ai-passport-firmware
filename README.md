@@ -31,7 +31,7 @@ text insertion.
 - 16 kHz, 16-bit, mono microphone capture through the ES8311 codec.
 - Independent 20 ms IMA ADPCM frames transported over BLE notifications.
 - Host-controlled `READY`, `THINKING`, `SENT`, and error status display.
-- Physical controls for send, delete, clear, and cancellation, plus a `DOWN` long-press toggle for optional auto-send after a successful result.
+- Physical controls for send, clear/cancel, optional auto-send, and a local system menu for sound effects, auto-send, and About. Short recording start/end sound cues can be switched off in the menu; a small gear in the bottom-right corner marks the menu key.
 - Screen-off standby closes idle audio, pauses UI timers, and permits automatic light sleep while keeping BLE available.
 - After 20 seconds idle, the screen turns off and the device requests a 90–120 ms BLE connection interval. It restores the fast link before capture. On battery, 15 minutes idle triggers deep sleep. Tap a function key to wake, wait for Vokie to show Ready, then tap UP to record.
 - Three-stage backlight policy: 65% active, 18% after 3 seconds, off after
@@ -83,8 +83,9 @@ currently supported end-user path.
 | `UP` long press | Start voice capture; release submits | Do not start a new capture (processing shows wait for result) |
 | `DOWN` click | Send Enter | Send Enter |
 | `DOWN` long press (1 s) | Toggle auto-send | Toggle auto-send |
-| `OK` click | Delete one character | Cancel the active request |
-| `OK` long press | Clear input | Cancel the active request |
+| `OK` click | Wake the display only | Wake the display only |
+| `OK` double click | Clear input | Cancel the active request |
+| `OK` long press | Open the system menu | Open the system menu |
 
 Auto-send is off at boot. While enabled, the top-left `AUTO SEND` marker stays
 visible; after a successful result and the host's following `ready` state, the
@@ -92,6 +93,16 @@ device sends one Enter. A `DOWN` press shorter than 1 second still sends Enter;
 holding `DOWN` for 1 second toggles auto-send without sending Enter. The button
 action rail appears briefly after a physical key action. Any key wakes the
 backlight immediately.
+
+The system menu opens with a long `OK` press. `UP` and `DOWN` move the selection,
+`OK` toggles the selected switch or opens About, and a long `OK` press closes the
+menu. The first row controls recording start/end sound effects (on by default),
+the second row toggles auto-send, and the third opens an About page with device
+and firmware information. Both settings are local to the current boot. A single
+`OK` click only wakes the display and never sends a host event; double click
+sends the existing `ok` `long` host event for clear/cancel compatibility. While
+the menu is open, `UP`/`DOWN`/`OK` control the menu locally and emit no host
+events.
 
 ## Build and flash
 

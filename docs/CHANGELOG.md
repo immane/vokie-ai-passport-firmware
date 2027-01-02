@@ -6,6 +6,8 @@
 
 ## Unreleased
 
+- Add a local system menu on `OK` long press with Sound effects, Auto-send, and About rows, plus a bottom-right gear icon and MENU hint. `OK` single click now only wakes the display with no host event; `OK` double click triggers the former long-press clear/cancel action through the existing `ok`/`long` host event. Add short generated recording start/end cues controlled by the menu (enabled by default for the boot), with host tests for menu navigation, OK click/double/long timing, sound cues, and UI state.
+
 - Limit auto-send to one attempt per normally submitted PTT session. Cancellation, failed capture, and repeated host status updates cannot grant another attempt. Show `Auto-send failed` if Enter cannot be queued.
 
 - Add optional auto-send toggled by a 1000 ms `DOWN` long press. When enabled, a completed PTT result triggers one synthetic `DOWN` click after `host_state` `success` followed by `ready`, reusing the host's existing Enter mapping; the screen shows a persistent `AUTO SEND` marker and toggle feedback. Defaults to off at boot, preserves `DOWN` click and the BLE V1 wire format, and leaves non-enabled behavior unchanged.
