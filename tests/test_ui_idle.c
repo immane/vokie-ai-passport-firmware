@@ -5,7 +5,8 @@
 int main(void)
 {
     const int64_t sec = 1000000;
-    ui_idle_t s = {.state = UI_STATUS_READY, .last_touch_us = sec};
+    ui_idle_t s = {.state = UI_STATUS_READY, .sound_effects = true,
+                   .last_touch_us = sec};
     assert(ui_idle_brightness(&s, 4 * sec - 1) == 65);
     assert(ui_idle_brightness(&s, 4 * sec) == 18);
     assert(ui_idle_brightness(&s, 21 * sec - 1) == 18);
@@ -60,5 +61,23 @@ int main(void)
     assert(!s.auto_send && strcmp(s.message, "Auto-send OFF") == 0);
     ui_idle_touch(&s, UI_STATUS_HINT_SEND, late + 32 * sec);
     assert(ui_idle_hints(&s, late + 32 * sec) == UI_STATUS_HINT_SEND);
+
+    // Sound setting updates the detail text and wakes the display; selecting
+    // a system menu view also restores brightness without waking the host.
+    assert(ui_idle_set_sound_effects(&s, false, "Sound OFF", late + 40 * sec));
+    assert(!s.sound_effects && strcmp(s.message, "Sound OFF") == 0);
+    assert(ui_idle_brightness(&s, late + 40 * sec) == 65);
+    assert(!ui_idle_set_sound_effects(&s, false, "ignored", late + 41 * sec));
+    assert(ui_idle_set_menu(&s, SYSTEM_MENU_LIST, SYSTEM_MENU_ITEM_AUTO_SEND,
+                            late + 60 * sec));
+    assert(s.menu_view == SYSTEM_MENU_LIST &&
+           s.menu_selected == SYSTEM_MENU_ITEM_AUTO_SEND);
+    assert(ui_idle_brightness(&s, late + 60 * sec) == 65);
+    assert(!ui_idle_set_menu(&s, SYSTEM_MENU_LIST, SYSTEM_MENU_ITEM_AUTO_SEND,
+                             late + 61 * sec));
+    assert(!ui_idle_set_menu(&s, SYSTEM_MENU_LIST, SYSTEM_MENU_ITEM_COUNT,
+                             late + 62 * sec));
+    ui_idle_wake(&s, late + 100 * sec);
+    assert(ui_idle_brightness(&s, late + 100 * sec) == 65);
     puts("UI idle policy tests: PASS");
 }

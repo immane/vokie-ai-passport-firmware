@@ -72,6 +72,12 @@ run_static_checks() {
         tests/test_auto_send.c -o "${test_dir}/test_auto_send"
     "${test_dir}/test_auto_send"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_ok_button.c -o "${test_dir}/test_ok_button"
+    "${test_dir}/test_ok_button"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_system_menu.c -o "${test_dir}/test_system_menu"
+    "${test_dir}/test_system_menu"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/test_ble_tx_retry.c main/ble_tx_retry.c \
         -o "${test_dir}/test_ble_tx_retry"
     "${test_dir}/test_ble_tx_retry"

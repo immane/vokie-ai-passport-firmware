@@ -48,6 +48,14 @@
 #define UI_HINT_GROUP_Y 126
 #define UI_HINT_GROUP_W 42
 #define UI_HINT_ROW_H 22
+#define UI_GEAR_X (BSP_LCD_W - 24)
+#define UI_GEAR_Y (BSP_LCD_H - 26)
+#define UI_MENU_ROW_X 16
+#define UI_MENU_ROW_Y 88
+#define UI_MENU_ROW_W 208
+#define UI_MENU_ROW_H 44
+#define UI_MENU_ROW_STEP 52
+#define UI_MENU_SELECTED_BG 0x172638
 #define UI_BATTERY_POLL_US (30LL * 1000LL * 1000LL)
 
 static lv_obj_t *s_screen;
@@ -59,6 +67,13 @@ static lv_obj_t *s_hint_lines[3];
 static lv_obj_t *s_hint_labels[3];
 static lv_obj_t *s_battery;
 static lv_obj_t *s_auto_send;
+static lv_obj_t *s_gear;
+static lv_obj_t *s_menu_layer;
+static lv_obj_t *s_menu_title;
+static lv_obj_t *s_menu_list;
+static lv_obj_t *s_menu_about;
+static lv_obj_t *s_menu_rows[SYSTEM_MENU_ITEM_COUNT];
+static lv_obj_t *s_menu_values[SYSTEM_MENU_ITEM_COUNT];
 static portMUX_TYPE s_state_lock = portMUX_INITIALIZER_UNLOCKED;
 static ui_idle_t s_idle;
 static uint8_t s_backlight_level;
@@ -166,7 +181,7 @@ static void draw_button_rail(void)
 {
     // Button hints and leader lines appear after a physical-key action.
     const uint32_t colors[3] = {UI_ORANGE, UI_BLUE, UI_GREEN};
-    const char *actions[3] = {"VOICE", "SEND", "UNDO"};
+    const char *actions[3] = {"VOICE", "SEND", "MENU"};
     s_button_hints = lv_obj_create(s_screen);
     lv_obj_remove_style_all(s_button_hints);
     lv_obj_set_pos(s_button_hints, 0, 0);
@@ -216,6 +231,99 @@ static void draw_auto_send(void)
     lv_obj_add_flag(s_auto_send, LV_OBJ_FLAG_HIDDEN);
 }
 
+static void draw_gear(void)
+{
+    // Persistent bottom-right hint that the bottom key opens the system menu.
+    s_gear = label(s_screen, LV_SYMBOL_SETTINGS, &lv_font_montserrat_12,
+                   UI_MUTED, 0);
+    lv_obj_set_pos(s_gear, UI_GEAR_X, UI_GEAR_Y);
+}
+
+static lv_obj_t *menu_group(lv_obj_t *parent)
+{
+    lv_obj_t *group = lv_obj_create(parent);
+    lv_obj_remove_style_all(group);
+    lv_obj_set_pos(group, 0, 0);
+    lv_obj_set_size(group, BSP_LCD_W, BSP_LCD_H);
+    lv_obj_remove_flag(group, LV_OBJ_FLAG_SCROLLABLE);
+    return group;
+}
+
+static void draw_system_menu(void)
+{
+    static const char *const names[SYSTEM_MENU_ITEM_COUNT] = {
+        "Sound effects", "Auto-send", "About",
+    };
+    s_menu_layer = lv_obj_create(s_screen);
+    lv_obj_remove_style_all(s_menu_layer);
+    lv_obj_set_pos(s_menu_layer, 0, 0);
+    lv_obj_set_size(s_menu_layer, BSP_LCD_W, BSP_LCD_H);
+    lv_obj_remove_flag(s_menu_layer, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(s_menu_layer, lv_color_hex(UI_BG), 0);
+    lv_obj_set_style_bg_opa(s_menu_layer, LV_OPA_COVER, 0);
+
+    s_menu_title = label(s_menu_layer, "SYSTEM", &lv_font_montserrat_20,
+                         UI_BLUE, BSP_LCD_W);
+    lv_obj_set_pos(s_menu_title, 0, 46);
+
+    s_menu_list = menu_group(s_menu_layer);
+    for (unsigned i = 0; i < SYSTEM_MENU_ITEM_COUNT; ++i) {
+        lv_obj_t *row = box(s_menu_list, UI_MENU_ROW_X,
+                            UI_MENU_ROW_Y + (int)i * UI_MENU_ROW_STEP,
+                            UI_MENU_ROW_W, UI_MENU_ROW_H, UI_PANEL, 8);
+        s_menu_rows[i] = row;
+        lv_obj_t *name = label(row, names[i], &lv_font_montserrat_14,
+                               UI_WHITE, 0);
+        lv_obj_set_pos(name, 14,
+                       (UI_MENU_ROW_H - lv_font_montserrat_14.line_height) / 2);
+        lv_obj_t *value = label(row, "", &lv_font_montserrat_12,
+                                UI_BLUE, 70);
+        lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(value, UI_MENU_ROW_W - 14 - 70,
+                       (UI_MENU_ROW_H - lv_font_montserrat_12.line_height) / 2);
+        s_menu_values[i] = value;
+    }
+    lv_obj_t *footer1 = label(s_menu_list, "UP / DOWN  SELECT",
+                              &lv_font_montserrat_10, UI_MUTED, BSP_LCD_W);
+    lv_obj_set_pos(footer1, 0, 258);
+    lv_obj_t *footer2 = label(s_menu_list, "OK  CHANGE    HOLD  EXIT",
+                              &lv_font_montserrat_10, UI_MUTED, BSP_LCD_W);
+    lv_obj_set_pos(footer2, 0, 276);
+
+    s_menu_about = menu_group(s_menu_layer);
+    static const struct {
+        const char *text;
+        const lv_font_t *font;
+        uint32_t color;
+        int y;
+    } about[] = {
+        {"Vokie AI Passport", &lv_font_montserrat_14, UI_WHITE, 96},
+        {"Firmware 0.1.0", &lv_font_montserrat_12, UI_MUTED, 124},
+        {"BLE V1 / IMA ADPCM", &lv_font_montserrat_12, UI_MUTED, 148},
+        {"16 kHz mono audio", &lv_font_montserrat_12, UI_MUTED, 170},
+        {"ESP32-C3 / 520 mAh", &lv_font_montserrat_10, UI_MUTED, 198},
+    };
+    for (size_t i = 0; i < sizeof(about) / sizeof(about[0]); ++i) {
+        lv_obj_t *line = label(s_menu_about, about[i].text, about[i].font,
+                               about[i].color, BSP_LCD_W);
+        lv_obj_set_pos(line, 0, about[i].y);
+    }
+    lv_obj_t *about_footer = label(s_menu_about, "OK  BACK    HOLD  EXIT",
+                                   &lv_font_montserrat_10, UI_MUTED, BSP_LCD_W);
+    lv_obj_set_pos(about_footer, 0, 276);
+    lv_obj_add_flag(s_menu_about, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_menu_layer, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void hide_button_hints(void)
+{
+    if (!s_button_hints) return;
+    lv_anim_delete(s_button_hints, NULL);
+    lv_obj_add_flag(s_button_hints, LV_OBJ_FLAG_HIDDEN);
+    s_hints_visible = false;
+    s_displayed_hints = UI_STATUS_HINT_NONE;
+}
+
 static void set_button_hints_visible(ui_status_hint_t hints)
 {
     if (!s_button_hints) return;
@@ -253,6 +361,27 @@ static void set_button_hints_visible(ui_status_hint_t hints)
     }
 }
 
+static void render_menu_rows(const ui_idle_t *state)
+{
+    const char *values[SYSTEM_MENU_ITEM_COUNT] = {
+        state->sound_effects ? "ON" : "OFF",
+        state->auto_send ? "ON" : "OFF",
+        ">",
+    };
+    for (unsigned i = 0; i < SYSTEM_MENU_ITEM_COUNT; ++i) {
+        const bool selected = i == state->menu_selected;
+        lv_obj_set_style_bg_color(s_menu_rows[i],
+            lv_color_hex(selected ? UI_MENU_SELECTED_BG : UI_PANEL), 0);
+        lv_obj_set_style_border_width(s_menu_rows[i], selected ? 2 : 0, 0);
+        lv_obj_set_style_border_color(s_menu_rows[i], lv_color_hex(UI_BLUE), 0);
+        lv_label_set_text(s_menu_values[i], values[i]);
+        const bool enabled = i < 2 && (i == SYSTEM_MENU_ITEM_SOUND ?
+            state->sound_effects : state->auto_send);
+        lv_obj_set_style_text_color(s_menu_values[i],
+            lv_color_hex(enabled ? UI_BLUE : UI_MUTED), 0);
+    }
+}
+
 // Called only by initialization / the status worker with the LVGL lock held.
 static void render_state(const ui_idle_t *state, ui_status_hint_t hints)
 {
@@ -264,7 +393,29 @@ static void render_state(const ui_idle_t *state, ui_status_hint_t hints)
         if (state->auto_send) lv_obj_remove_flag(s_auto_send, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_auto_send, LV_OBJ_FLAG_HIDDEN);
     }
-    set_button_hints_visible(hints);
+    if (s_menu_layer && s_gear) {
+        if (state->menu_view == SYSTEM_MENU_CLOSED) {
+            lv_obj_add_flag(s_menu_layer, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(s_gear, LV_OBJ_FLAG_HIDDEN);
+            set_button_hints_visible(hints);
+        } else {
+            lv_obj_remove_flag(s_menu_layer, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_gear, LV_OBJ_FLAG_HIDDEN);
+            hide_button_hints();
+            if (state->menu_view == SYSTEM_MENU_ABOUT) {
+                lv_label_set_text(s_menu_title, "ABOUT");
+                lv_obj_add_flag(s_menu_list, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_remove_flag(s_menu_about, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_label_set_text(s_menu_title, "SYSTEM");
+                lv_obj_remove_flag(s_menu_list, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_add_flag(s_menu_about, LV_OBJ_FLAG_HIDDEN);
+                render_menu_rows(state);
+            }
+        }
+    } else {
+        set_button_hints_visible(hints);
+    }
     lv_obj_set_style_opa(s_screen, LV_OPA_COVER, 0);
 }
 
@@ -371,6 +522,7 @@ void ui_status_init(void)
     const int64_t now = esp_timer_get_time();
     s_idle = (ui_idle_t){
         .state = UI_STATUS_STARTING, .hints = UI_STATUS_HINT_ALL,
+        .sound_effects = true, .menu_view = SYSTEM_MENU_CLOSED,
         .last_touch_us = now, .hints_deadline_us = now + UI_HINT_TIMEOUT_US,
         .revision = 1,
     };
@@ -387,8 +539,6 @@ void ui_status_init(void)
     lv_obj_set_pos(caption, UI_HEADER_X, UI_HEADER_Y);
     draw_vokie();
     draw_button_rail();
-    draw_battery();
-    draw_auto_send();
 
     s_state = label(s_screen, "", &lv_font_montserrat_20, UI_BLUE, UI_CONTENT_W);
     lv_obj_set_pos(s_state, UI_CONTENT_X, UI_STATE_Y);
@@ -399,6 +549,12 @@ void ui_status_init(void)
     lv_obj_set_width(s_detail, UI_CONTENT_W);
     lv_label_set_long_mode(s_detail, LV_LABEL_LONG_DOT);
     lv_obj_set_pos(s_detail, UI_CONTENT_X, UI_DETAIL_Y);
+
+    // The menu covers the status content; battery/auto-send/gear stay on top.
+    draw_system_menu();
+    draw_battery();
+    draw_auto_send();
+    draw_gear();
 
     lv_screen_load(s_screen);
     render_state(&s_idle, UI_STATUS_HINT_ALL);
@@ -413,7 +569,7 @@ void ui_status_init(void)
 void ui_status_touch(ui_status_hint_t hint)
 {
     if (hint != UI_STATUS_HINT_VOICE && hint != UI_STATUS_HINT_SEND &&
-        hint != UI_STATUS_HINT_UNDO && hint != UI_STATUS_HINT_ALL) return;
+        hint != UI_STATUS_HINT_MENU && hint != UI_STATUS_HINT_ALL) return;
     taskENTER_CRITICAL(&s_state_lock);
     ui_idle_touch(&s_idle, hint, esp_timer_get_time());
     taskEXIT_CRITICAL(&s_state_lock);
@@ -435,10 +591,45 @@ void ui_status_set_auto_send(bool enabled)
     changed = s_idle.auto_send != enabled;
     if (changed) {
         const int64_t now = esp_timer_get_time();
-        ui_idle_touch(&s_idle, UI_STATUS_HINT_SEND, now);
+        if (s_idle.menu_view == SYSTEM_MENU_CLOSED)
+            ui_idle_touch(&s_idle, UI_STATUS_HINT_SEND, now);
         (void)ui_idle_set_auto_send(&s_idle, enabled,
             enabled ? "Auto-send ON" : "Auto-send OFF", now);
     }
     taskEXIT_CRITICAL(&s_state_lock);
     if (changed && s_task) xTaskNotifyGive(s_task);
+}
+
+void ui_status_set_sound_effects(bool enabled)
+{
+    bool changed;
+    taskENTER_CRITICAL(&s_state_lock);
+    changed = s_idle.sound_effects != enabled;
+    if (changed) {
+        const int64_t now = esp_timer_get_time();
+        (void)ui_idle_set_sound_effects(&s_idle, enabled,
+            enabled ? "Sound ON" : "Sound OFF", now);
+    }
+    taskEXIT_CRITICAL(&s_state_lock);
+    if (changed && s_task) xTaskNotifyGive(s_task);
+}
+
+void ui_status_set_menu(system_menu_view_t view, uint8_t selected)
+{
+    bool changed;
+    taskENTER_CRITICAL(&s_state_lock);
+    changed = ui_idle_set_menu(&s_idle, view, selected, esp_timer_get_time());
+    taskEXIT_CRITICAL(&s_state_lock);
+    if (changed && s_task) xTaskNotifyGive(s_task);
+}
+
+bool ui_status_wake(void)
+{
+    const int64_t now = esp_timer_get_time();
+    taskENTER_CRITICAL(&s_state_lock);
+    const bool was_lit = ui_idle_brightness(&s_idle, now) > 0;
+    ui_idle_wake(&s_idle, now);
+    taskEXIT_CRITICAL(&s_state_lock);
+    if (s_task) xTaskNotifyGive(s_task);
+    return was_lit;
 }

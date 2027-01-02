@@ -30,6 +30,8 @@ class DecoderTest(unittest.TestCase):
         self.assertEqual(metadata['rejected_torn_or_corrupt_records'], 1)
         self.assertEqual(records[0]['details']['reason'], 'up_button')
         self.assertEqual(records[0]['details']['queued_frames'], 178)
+        self.assertEqual(D.details(45, [14, 0, 0, 0, 0, 0, 0, 0])['reason'],
+                         'ok_double')
 
     def test_resource_stage_and_terminal_delivery(self):
         resources = D.details(48, [1, 19, 6, (2 << 16) | 4, 17, 0, 105, 2])

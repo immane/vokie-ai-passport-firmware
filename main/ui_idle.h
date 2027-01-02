@@ -13,6 +13,9 @@ typedef struct {
     ui_status_hint_t hints;
     bool hints_from_key;
     bool auto_send;
+    bool sound_effects;
+    system_menu_view_t menu_view;
+    uint8_t menu_selected;
     int64_t last_touch_us;
     int64_t hints_deadline_us;
     uint32_t revision;
@@ -65,6 +68,37 @@ static inline bool ui_idle_set_auto_send(ui_idle_t *s, bool enabled,
 }
 
 // Identical host updates must not continually wake an otherwise idle device.
+static inline bool ui_idle_set_sound_effects(ui_idle_t *s, bool enabled,
+                                             const char *message, int64_t now)
+{
+    if (s->sound_effects == enabled) return false;
+    s->sound_effects = enabled;
+    char text[sizeof(s->message)] = {0};
+    if (message) strncpy(text, message, sizeof(text) - 1);
+    memcpy(s->message, text, sizeof(text));
+    s->last_touch_us = now;
+    ++s->revision;
+    return true;
+}
+
+static inline bool ui_idle_set_menu(ui_idle_t *s, system_menu_view_t view,
+                                    uint8_t selected, int64_t now)
+{
+    if (selected >= SYSTEM_MENU_ITEM_COUNT) return false;
+    if (s->menu_view == view && s->menu_selected == selected) return false;
+    s->menu_view = view;
+    s->menu_selected = selected;
+    s->last_touch_us = now;
+    ++s->revision;
+    return true;
+}
+
+static inline void ui_idle_wake(ui_idle_t *s, int64_t now)
+{
+    s->last_touch_us = now;
+    ++s->revision;
+}
+
 static inline bool ui_idle_set_state(ui_idle_t *s, ui_status_state_t state,
                                      const char *message, int64_t now)
 {

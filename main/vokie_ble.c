@@ -11,6 +11,8 @@
 #include "button_gesture.h"
 #include "ptt_hold.h"
 #include "auto_send.h"
+#include "ok_button.h"
+#include "system_menu.h"
 #include "ble_tx_retry.h"
 #include "ble_capture_end.h"
 #include "ble_audio_mbuf.h"
@@ -90,6 +92,10 @@ static bool s_started;
 static button_gesture_t s_button_gestures[3];
 static esp_timer_handle_t s_ok_hold_timer;
 static esp_timer_handle_t s_down_hold_timer;
+static ok_button_t s_ok_button; // Button timer task only.
+static system_menu_t s_system_menu; // Button timer task only.
+static volatile bool s_sound_effects = true; // Default enabled for this boot.
+static bool s_menu_wake_only[3]; // Button task only; a press that only woke the screen.
 static auto_send_down_t s_down_auto_send; // Button timer task only.
 static portMUX_TYPE s_auto_send_lock = portMUX_INITIALIZER_UNLOCKED;
 static auto_send_result_t s_auto_result;
@@ -983,16 +989,116 @@ static void toggle_auto_send(void)
     ESP_LOGI(TAG, "Auto-send %s", enabled ? "enabled" : "disabled");
 }
 
+static void set_sound_effects(bool enabled)
+{
+    s_sound_effects = enabled;
+    ui_status_set_sound_effects(enabled);
+    ESP_LOGI(TAG, "Sound effects %s", enabled ? "enabled" : "disabled");
+}
+
+static void sync_menu_ui(void)
+{
+    ui_status_set_menu(s_system_menu.view, s_system_menu.selected);
+}
+
+static void reset_menu_gestures(void)
+{
+    (void)esp_timer_stop(s_down_hold_timer);
+    memset(&s_down_auto_send, 0, sizeof(s_down_auto_send));
+    memset(&s_button_gestures[BSP_BTN_UP], 0, sizeof(s_button_gestures[BSP_BTN_UP]));
+    memset(s_menu_wake_only, 0, sizeof(s_menu_wake_only));
+    s_hold_capture = false;
+}
+
+static void open_system_menu(void)
+{
+    if (!system_menu_open(&s_system_menu)) return;
+    reset_menu_gestures();
+    sync_menu_ui();
+    ESP_LOGI(TAG, "System menu opened");
+}
+
+static void close_system_menu(void)
+{
+    if (!system_menu_close(&s_system_menu)) return;
+    sync_menu_ui();
+    ESP_LOGI(TAG, "System menu closed");
+}
+
+static void menu_activate(void)
+{
+    const system_menu_cmd_t cmd = system_menu_click(&s_system_menu);
+    if (cmd == SYSTEM_MENU_CMD_TOGGLE_SOUND) {
+        set_sound_effects(!s_sound_effects);
+    } else if (cmd == SYSTEM_MENU_CMD_TOGGLE_AUTO_SEND) {
+        toggle_auto_send();
+    }
+    sync_menu_ui();
+}
+
+static void handle_ok_double(uint32_t duration_ms)
+{
+    if (!host_is_ready()) return;
+    // The former long-press action now belongs to double click. Keep sending
+    // the existing `ok` `long` event so the BLE V1 host mapping is unchanged.
+    cancel_auto_result();
+    if (s_recording) {
+        s_stop_reason = DD_REASON_OK_DOUBLE;
+        device_diag_emit(DD_STOP_REQUEST, s_session, s_stop_reason, s_queued_frames,
+                         diagnostic_flags(), s_connection_epoch, duration_ms, 0, 0, 0);
+        s_stop_requested = true;
+        send_button_event(BSP_BTN_OK, "long", duration_ms);
+        ui_status_set_state(UI_STATUS_PROCESSING, "Cancelling");
+    } else {
+        send_button_event(BSP_BTN_OK, "long", duration_ms);
+        ui_status_set_state(UI_STATUS_READY, "Clear input");
+    }
+}
+
+static void note_button_activity(uint32_t now_ms)
+{
+    taskENTER_CRITICAL(&s_sleep_lock);
+    const bool entering = s_entering_sleep;
+    if (!entering) s_last_activity_ms = now_ms;
+    taskEXIT_CRITICAL(&s_sleep_lock);
+    if (!entering && s_audio_task) xTaskNotifyGive(s_audio_task);
+}
+
 static void button_cb(bsp_btn_t button, bsp_btn_ev_t event, void *user)
 {
     (void)user;
     if (button < BSP_BTN_UP || button > BSP_BTN_OK) return;
+
+    if (event == BSP_BTN_CLICK) {
+        // Driver-delayed clicks navigate the menu only; main-screen actions
+        // keep using immediate press/release edges for low latency.
+        if (system_menu_is_open(&s_system_menu) &&
+            (button == BSP_BTN_UP || button == BSP_BTN_DOWN)) {
+            const bool wake_only = s_menu_wake_only[button];
+            s_menu_wake_only[button] = false;
+            const uint32_t now_ms = tx_now_ms(NULL);
+            note_button_activity(now_ms);
+            if (wake_only) return;
+            if (s_system_menu.view == SYSTEM_MENU_LIST) {
+                if (system_menu_move(&s_system_menu,
+                                     button == BSP_BTN_UP ? -1 : 1))
+                    sync_menu_ui();
+                else
+                    ui_status_wake();
+            } else {
+                ui_status_wake();
+            }
+        }
+        return;
+    }
+    if (event == BSP_BTN_DOUBLE) return; // OK double is classified on release.
+
     button_edge_t edge;
     switch (event) {
     case BSP_BTN_PRESS: edge = BUTTON_EDGE_PRESS; break;
     case BSP_BTN_RELEASE: edge = BUTTON_EDGE_RELEASE; break;
     case BSP_BTN_LONG: edge = BUTTON_EDGE_LONG; break;
-    default: return; // Do not wait for or replay delayed CLICK/DOUBLE events.
+    default: return;
     }
     const uint32_t now_ms = tx_now_ms(NULL);
     taskENTER_CRITICAL(&s_sleep_lock);
@@ -1003,6 +1109,57 @@ static void button_cb(bsp_btn_t button, bsp_btn_ev_t event, void *user)
     s_last_activity_ms = now_ms;
     taskEXIT_CRITICAL(&s_sleep_lock);
     if (s_audio_task) xTaskNotifyGive(s_audio_task);
+
+    const bool menu_open = system_menu_is_open(&s_system_menu);
+    if (button == BSP_BTN_OK) {
+        if (event == BSP_BTN_PRESS) {
+            // The driver's double-click state does not time a held second press.
+            (void)esp_timer_stop(s_ok_hold_timer);
+            esp_err_t err = esp_timer_start_once(s_ok_hold_timer,
+                                                 BUTTON_LONG_PRESS_MS * 1000);
+            if (err != ESP_OK) ESP_LOGW(TAG, "OK hold timer: %s", esp_err_to_name(err));
+        } else if (event == BSP_BTN_RELEASE) {
+            (void)esp_timer_stop(s_ok_hold_timer);
+        }
+        const ok_button_event_t ok_event = event == BSP_BTN_PRESS ?
+            OK_BUTTON_EVENT_PRESS : event == BSP_BTN_RELEASE ?
+            OK_BUTTON_EVENT_RELEASE : OK_BUTTON_EVENT_TIMER;
+        const ok_button_cmd_t cmd = ok_button_update(&s_ok_button, ok_event, now_ms,
+            BUTTON_LONG_PRESS_MS, OK_BUTTON_DOUBLE_WINDOW_MS, menu_open);
+        const uint32_t duration_ms = event == BSP_BTN_PRESS ? 0 :
+            now_ms - s_ok_button.press_ms;
+        button_action_t diag_action = BUTTON_ACTION_NONE;
+        if (cmd == OK_BUTTON_CMD_CLICK) diag_action = BUTTON_ACTION_CLICK;
+        else if (cmd == OK_BUTTON_CMD_DOUBLE || cmd == OK_BUTTON_CMD_LONG)
+            diag_action = BUTTON_ACTION_LONG;
+        const uint32_t context = host_is_ready() ? s_connection_epoch : 0;
+        device_diag_emit(DD_BUTTON, s_session, button, edge, diag_action, duration_ms,
+                         diagnostic_flags(), context, context, s_stop_reason);
+        if (event == BSP_BTN_PRESS) {
+            if (menu_open) s_menu_wake_only[BSP_BTN_OK] = !ui_status_wake();
+            else ui_status_touch(UI_STATUS_HINT_MENU);
+        }
+        if (cmd == OK_BUTTON_CMD_CLICK) {
+            if (menu_open) {
+                const bool wake_only = s_menu_wake_only[BSP_BTN_OK];
+                s_menu_wake_only[BSP_BTN_OK] = false;
+                if (!wake_only) menu_activate();
+            }
+            // Closed-menu single click only wakes on press and sends no host event.
+        } else if (cmd == OK_BUTTON_CMD_DOUBLE) {
+            if (!menu_open) handle_ok_double(duration_ms);
+        } else if (cmd == OK_BUTTON_CMD_LONG) {
+            s_menu_wake_only[BSP_BTN_OK] = false;
+            if (menu_open) close_system_menu();
+            else open_system_menu();
+        }
+        return;
+    }
+    if (menu_open) {
+        if (event == BSP_BTN_PRESS)
+            s_menu_wake_only[button] = !ui_status_wake();
+        return;
+    }
     const uint32_t context = host_is_ready() ? s_connection_epoch : 0;
     if (button == BSP_BTN_DOWN) {
         auto_send_down_cmd_t down_cmd = AUTO_SEND_DOWN_NONE;
@@ -1043,20 +1200,8 @@ static void button_cb(bsp_btn_t button, bsp_btn_ev_t event, void *user)
     const uint32_t duration_ms = now_ms - gesture->started_ms;
     device_diag_emit(DD_BUTTON, s_session, button, edge, action, duration_ms,
                      diagnostic_flags(), context, gesture->context, s_stop_reason);
-    if (button == BSP_BTN_OK && event == BSP_BTN_PRESS) {
-        // The driver's double-click state does not time a held second press.
-        (void)esp_timer_stop(s_ok_hold_timer);
-        esp_err_t err = esp_timer_start_once(s_ok_hold_timer, BUTTON_LONG_PRESS_MS * 1000);
-        if (err != ESP_OK) ESP_LOGW(TAG, "OK hold timer: %s", esp_err_to_name(err));
-    } else if (button == BSP_BTN_OK && event == BSP_BTN_RELEASE) {
-        (void)esp_timer_stop(s_ok_hold_timer);
-    }
-    if (event == BSP_BTN_PRESS) {
-        switch (button) {
-        case BSP_BTN_UP: ui_status_touch(UI_STATUS_HINT_VOICE); break;
-        case BSP_BTN_OK: ui_status_touch(UI_STATUS_HINT_UNDO); break;
-        default: break;
-        }
+    if (event == BSP_BTN_PRESS && button == BSP_BTN_UP) {
+        ui_status_touch(UI_STATUS_HINT_VOICE);
     }
     if (button == BSP_BTN_UP) {
         // Press starts capture immediately while idle. A short release keeps
@@ -1081,41 +1226,6 @@ static void button_cb(bsp_btn_t button, bsp_btn_ev_t event, void *user)
             break;
         default:
             break;
-        }
-        return;
-    }
-    if (action == BUTTON_ACTION_NONE) return;
-    if (button == BSP_BTN_OK) {
-        if (!host_is_ready()) return;
-        // OK cancels through the host's processing/paste window as well.
-        cancel_auto_result();
-        if (action == BUTTON_ACTION_LONG) {
-            // While a voice request is still being captured, the edit button is
-            // an ESC/cancel gesture. The Worker owns the full cloud/paste
-            // cancellation window; this flag only releases the microphone.
-            if (s_recording) {
-                s_stop_reason = DD_REASON_OK_LONG;
-                device_diag_emit(DD_STOP_REQUEST, s_session, s_stop_reason, s_queued_frames,
-                                 diagnostic_flags(), s_connection_epoch, duration_ms, 0, 0, 0);
-                s_stop_requested = true;
-                send_button_event(button, "long", duration_ms);
-                ui_status_set_state(UI_STATUS_PROCESSING, "Cancelling");
-            } else {
-                send_button_event(button, "long", duration_ms);
-                ui_status_set_state(UI_STATUS_READY, "Clear input");
-            }
-        } else if (action == BUTTON_ACTION_CLICK) {
-            if (s_recording) {
-                s_stop_reason = DD_REASON_OK_CLICK;
-                device_diag_emit(DD_STOP_REQUEST, s_session, s_stop_reason, s_queued_frames,
-                                 diagnostic_flags(), s_connection_epoch, duration_ms, 0, 0, 0);
-                s_stop_requested = true;
-                send_button_event(button, "click", duration_ms);
-                ui_status_set_state(UI_STATUS_PROCESSING, "Cancelling");
-            } else {
-                send_button_event(button, "click", duration_ms);
-                ui_status_set_state(UI_STATUS_READY, "Delete character");
-            }
         }
     }
 }
