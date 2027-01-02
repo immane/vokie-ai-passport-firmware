@@ -12,6 +12,7 @@
 #include "ptt_hold.h"
 #include "auto_send.h"
 #include "ok_button.h"
+#include "sound_effects.h"
 #include "system_menu.h"
 #include "ble_tx_retry.h"
 #include "ble_capture_end.h"
@@ -120,6 +121,11 @@ static uint16_t s_msys_min_free;
 static bool host_is_ready(void)
 {
     return s_conn != NO_CONN && s_host_ready;
+}
+
+static bool sound_effects_enabled(void)
+{
+    return s_sound_effects;
 }
 
 static uint32_t diagnostic_flags(void)
@@ -656,7 +662,8 @@ static void audio_task(void *arg)
     // Runs once per boot, outside button/LVGL callbacks. Keep the existing
     // microphone format and prioritize a voice request over the startup sound.
     esp_err_t boot_err = bsp_audio_set_format(16000, 16, 1);
-    if (boot_err == ESP_OK && esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_GPIO) {
+    if (boot_err == ESP_OK && sound_effects_enabled() &&
+        esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_GPIO) {
         boot_err = boot_sound_play(boot_pcm_start,
                                   boot_pcm_end - boot_pcm_start,
                                   boot_recording_requested);
@@ -685,6 +692,7 @@ static void audio_task(void *arg)
             idle_attempted = slowed = active_requested = false;
         }
         if (!s_recording) {
+            const bool capture_ended = capturing;
             if (capturing && !end_logged) {
                 device_diag_emit(DD_CAPTURE_ABORT, capture_session, s_stop_reason, sequence,
                                  s_tx_retries, capture_epoch, s_connection_epoch, s_session,
@@ -693,6 +701,12 @@ static void audio_task(void *arg)
             }
             capturing = false;
             sequence = 0;
+            if (capture_ended && !audio_paused && sound_effects_enabled()) {
+                const esp_err_t cue_err = sound_effect_play(SOUND_EFFECT_RECORD_END);
+                if (cue_err != ESP_OK) {
+                    ESP_LOGW(TAG, "End sound unavailable: %s", esp_err_to_name(cue_err));
+                }
+            }
             // A failed pause keeps the affected I2S channel and its sleep lock
             // held; retry after a short pause instead of aborting the device.
             // A capture request that arrives during the retry is picked up by
@@ -849,8 +863,15 @@ static void audio_task(void *arg)
                 }
                 continue;
             }
-            if (!s_stop_requested && s_recording && capture_session == s_session &&
-                capture_epoch == s_connection_epoch) {
+            if (sound_effects_enabled()) {
+                const esp_err_t cue_err = sound_effect_play(SOUND_EFFECT_RECORD_START);
+                if (cue_err != ESP_OK) {
+                    ESP_LOGW(TAG, "Start sound unavailable: %s", esp_err_to_name(cue_err));
+                }
+            }
+            if (!s_recording || capture_session != s_session ||
+                capture_epoch != s_connection_epoch) continue;
+            if (!s_stop_requested) {
                 ui_status_set_state(UI_STATUS_RECORDING, "Listening");
             }
             capturing = true;

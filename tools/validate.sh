@@ -77,6 +77,11 @@ run_static_checks() {
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/test_system_menu.c -o "${test_dir}/test_system_menu"
     "${test_dir}/test_system_menu"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror \
+        -Itests/battery_stubs -Icomponents/bsp/include -Imain \
+        tests/test_sound_effects.c main/sound_effects.c \
+        -o "${test_dir}/test_sound_effects"
+    "${test_dir}/test_sound_effects"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/test_ble_tx_retry.c main/ble_tx_retry.c \
         -o "${test_dir}/test_ble_tx_retry"
