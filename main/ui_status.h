@@ -26,3 +26,5 @@ void ui_status_set_state(ui_status_state_t state, const char *message);
 void ui_status_touch(ui_status_hint_t hint);
 // Show or hide the persistent auto-send marker and detail notification.
 void ui_status_set_auto_send(bool enabled);
+// Terminal: wait for the status task to finish its last I2C/LVGL operation.
+bool ui_status_quiesce(void);
